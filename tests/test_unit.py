@@ -7,7 +7,6 @@ template rendering or file I/O, catching regressions that snapshot tests miss.
 
 import importlib.util
 import os
-from pathlib import Path
 
 import pytest
 from ruamel.yaml import YAML
@@ -669,21 +668,24 @@ def test_normalize_component_config_invalid_format_raises():
 # ---------------------------------------------------------------------------
 
 
-def test_config_defaults():
-    c = Config(config_file=Path("/nonexistent/path.toml"))
+def test_config_defaults(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    c = Config()
     assert str(c["krd_path"]).endswith("output/krd")
     assert c["cluster"] == "stone-prod-p02"
 
 
-def test_config_env_overrides_defaults(monkeypatch):
+def test_config_env_overrides_defaults(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("KRD_PATH", "/env/krd/path")
-    c = Config(config_file=Path("/nonexistent/path.toml"))
+    c = Config()
     assert str(c["krd_path"]) == "/env/krd/path"
 
 
-def test_config_cli_overrides_env(monkeypatch):
+def test_config_cli_overrides_env(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("KRD_PATH", "/env/path")
-    c = Config(config_file=Path("/nonexistent/path.toml"), cli_overrides={"krd_path": "/cli/path"})
+    c = Config(cli_overrides={"krd_path": "/cli/path"})
     assert str(c["krd_path"]) == "/cli/path"
 
 
@@ -700,6 +702,92 @@ def test_config_env_overrides_toml(tmp_path, monkeypatch):
     monkeypatch.setenv("KRD_PATH", "/env/path")
     c = Config(config_file=toml_file)
     assert str(c["krd_path"]) == "/env/path"
+
+
+def test_config_krd_branch_default_none(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("KRD_BRANCH", raising=False)
+    c = Config()
+    assert c.get("krd_branch") is None
+
+
+def test_config_krd_branch_from_toml(tmp_path, monkeypatch):
+    monkeypatch.delenv("KRD_BRANCH", raising=False)
+    toml_file = tmp_path / ".onboard-config.toml"
+    toml_file.write_text('[paths]\nkrd_branch = "main"\n')
+    c = Config(config_file=toml_file)
+    assert c["krd_branch"] == "main"
+
+
+def test_config_krd_branch_empty_toml_raises(tmp_path, monkeypatch):
+    monkeypatch.delenv("KRD_BRANCH", raising=False)
+    toml_file = tmp_path / ".onboard-config.toml"
+    toml_file.write_text('[paths]\nkrd_branch = ""\n')
+    with pytest.raises(ValueError, match="krd_branch"):
+        Config(config_file=toml_file)
+
+
+def test_config_krd_branch_whitespace_toml_raises(tmp_path, monkeypatch):
+    monkeypatch.delenv("KRD_BRANCH", raising=False)
+    toml_file = tmp_path / ".onboard-config.toml"
+    toml_file.write_text('[paths]\nkrd_branch = "   "\n')
+    with pytest.raises(ValueError, match="krd_branch"):
+        Config(config_file=toml_file)
+
+
+def test_config_krd_branch_non_string_toml_raises(tmp_path, monkeypatch):
+    monkeypatch.delenv("KRD_BRANCH", raising=False)
+    toml_file = tmp_path / ".onboard-config.toml"
+    toml_file.write_text("[paths]\nkrd_branch = 123\n")
+    with pytest.raises(ValueError, match="krd_branch"):
+        Config(config_file=toml_file)
+
+
+def test_config_krd_branch_from_env(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KRD_BRANCH", "release-2.4")
+    c = Config()
+    assert c["krd_branch"] == "release-2.4"
+
+
+def test_config_krd_branch_empty_env_raises(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KRD_BRANCH", "")
+    with pytest.raises(ValueError, match="krd_branch"):
+        Config()
+
+
+def test_config_krd_branch_cli_overrides_env(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KRD_BRANCH", "release-2.4")
+    c = Config(cli_overrides={"krd_branch": "main"})
+    assert c["krd_branch"] == "main"
+
+
+def test_config_missing_explicit_file_raises(tmp_path):
+    with pytest.raises(ValueError, match="not found"):
+        Config(config_file=tmp_path / "nope.toml")
+
+
+def test_config_toml_parse_error_raises(tmp_path):
+    toml_file = tmp_path / ".onboard-config.toml"
+    toml_file.write_text("[paths\n")
+    with pytest.raises(ValueError, match="Failed to load"):
+        Config(config_file=toml_file)
+
+
+def test_config_default_file_absent_ok(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("KRD_BRANCH", raising=False)
+    assert Config().get("krd_branch") is None
+
+
+def test_config_krd_branch_stays_string(tmp_path, monkeypatch):
+    monkeypatch.delenv("KRD_BRANCH", raising=False)
+    toml_file = tmp_path / ".onboard-config.toml"
+    toml_file.write_text('[paths]\nkrd_branch = "release-2.4"\n')
+    c = Config(config_file=toml_file)
+    assert isinstance(c.get("krd_branch"), str)
 
 
 # ---------------------------------------------------------------------------
