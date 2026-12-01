@@ -221,6 +221,61 @@ class TestGeneration:
         kustomization = yaml.load((version_dir / "kustomization.yaml").read_text())
         assert "releaseplans" not in kustomization.get("resources", [])
 
+    @pytest.mark.parametrize(
+        ("common_value", "component_value", "expected"),
+        [
+            (True, None, "true"),
+            (True, False, None),
+            (False, True, "true"),
+            (None, None, None),
+        ],
+    )
+    def test_imagerepository_skip_repository_deletion(
+        self, common_value, component_value, expected
+    ):
+        """The component setting controls the ImageRepository preservation annotation."""
+        component = {
+            "name": "test-component",
+            "url": "https://github.com/test-org/test-repo",
+        }
+        if component_value is not None:
+            component["skip_repository_deletion"] = component_value
+
+        common = {}
+        if common_value is not None:
+            common["skip_repository_deletion"] = common_value
+
+        data = {
+            "definitions": [
+                {
+                    "application": "test-product",
+                    "tenant": "test-tenant",
+                    "branch": "main",
+                    "components": {"common": common, "items": [component]},
+                }
+            ]
+        }
+        config = Config()
+        render_krd_templates(
+            data,
+            str(config["krd_template_dir"]),
+            str(self.temp_krd),
+            config["cluster"],
+        )
+
+        imagerepository = next(
+            path
+            for path in (self.temp_krd / "tenants-config").rglob("imagerepositories/*.yaml")
+            if path.name != "kustomization.yaml"
+        )
+        with imagerepository.open() as stream:
+            document = yaml.load(stream)
+        annotations = document["metadata"].get("annotations", {})
+        assert (
+            annotations.get("image-controller.appstudio.redhat.com/skip-repository-deletion")
+            == expected
+        )
+
     def test_build_only_regeneration_removes_stale_releaseplans_ref(self):
         """Regenerating over output whose version kustomization lists
         releaseplans without the directory (git drops empty dirs) removes

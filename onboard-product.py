@@ -1502,6 +1502,7 @@ def render_krd_templates(
                 application_name=versioned_app_name,
                 component_name=component_name,
                 tenant_name=tenant,
+                skip_repository_deletion=component.get("skip_repository_deletion", False),
             )
             write_with_newline(os.path.join(imagerepos_dir, comp_filename), imagerepo_content)
             imagerepo_files.append(comp_filename)

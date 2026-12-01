@@ -471,6 +471,7 @@ definitions:
 - `release_tags` - Release Service tags for this component's stage and production repositories. When omitted, RPA-wide `tags` remain in effect.
 - `disabled` - Disable build triggers by appending `&& false` to CEL expressions (default: false). For `full-container` pipelines, also generates placeholder `Containerfile` and build-args file if missing. KRD resources are still generated.
 - `tech_preview` - Mark component as tech preview; controls which prod RPA it appears in (default: false)
+- `skip_repository_deletion` - Preserve the backing Quay repository when the component's ImageRepository CR is deleted (default: false). May be set in `components.common` and overridden per component.
 - `variant` - Build variant for multi-variant builds
 - `build_platforms` - Target architectures (default: pipeline defaults)
 - `skip-checks` - Bypass quality gates (default: false)
