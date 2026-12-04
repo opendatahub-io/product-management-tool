@@ -4,6 +4,9 @@ kind: ImageRepository
 metadata:
   annotations:
     image-controller.appstudio.redhat.com/update-component-image: "true"
+{%- if skip_repository_deletion %}
+    image-controller.appstudio.redhat.com/skip-repository-deletion: "true"
+{%- endif %}
   labels:
     appstudio.redhat.com/application: [[ application_name ]]
     appstudio.redhat.com/component: [[ component_name ]]
