@@ -1282,6 +1282,57 @@ def render_developer_portal_templates(data, template_dir, krd_path, recreate=Fal
             print(f"Generated developer-portal version '{version_name}' for '{product_slug}'")
 
 
+def write_nudge_config(tenant_path, env, targets_by_source, removed_components):
+    """Refresh outgoing nudges for rendered Components without dropping other apps' nudges."""
+    manifest_path = Path(tenant_path) / "nudge-config.yaml"
+    pairs = {
+        (source, target) for source, targets in targets_by_source.items() for target in targets
+    }
+    if not manifest_path.exists():
+        if pairs:
+            template = env.get_template("nudge-config.yaml.j2")
+            write_with_newline(
+                manifest_path,
+                template.render(tenant=manifest_path.parent.name, nudges=sorted(pairs)),
+            )
+        return
+
+    with manifest_path.open() as stream:
+        manifest = yaml.load(stream)
+
+    if (
+        manifest.get("kind") != "NudgeConfig"
+        or manifest.get("apiVersion") != "konflux-ci.dev/v1beta2"
+    ):
+        if pairs:
+            raise ValueError(f"{manifest_path} is not a konflux-ci.dev/v1beta2 NudgeConfig")
+        return
+
+    spec = manifest.setdefault("spec", {})
+    previous = spec.get("nudges", [])
+    nudges = []
+    for edge in previous:
+        source = edge["from"]["component"]
+        target = edge["to"]["component"]
+        if source in removed_components or target in removed_components:
+            continue
+        if not edge["from"].get("version") and not edge["to"].get("version"):
+            if (source, target) in pairs:
+                pairs.remove((source, target))
+            elif source in targets_by_source:
+                continue
+        nudges.append(edge)
+
+    nudges.extend(
+        {"from": {"component": source}, "to": {"component": target}}
+        for source, target in sorted(pairs)
+    )
+    if nudges != previous:
+        spec["nudges"] = nudges
+        with manifest_path.open("w") as stream:
+            yaml.dump(manifest, stream)
+
+
 def render_krd_templates(
     data, template_dir, krd_path, cluster="stone-prod-p02", recreate=False, recreate_rpa=False
 ):
@@ -1327,12 +1378,14 @@ def render_krd_templates(
 
     tenants_config_written = False
     tenant_app_names = {}
+    tenant_nudge_targets = {}
+    replaced_components = {}
     definitions = data.get("definitions", [])
 
     # First pass: If recreate flag is set, selectively delete subdirectories
     # Keep non-ecp integration tests by deleting only ecp files from integrationtests/
     if recreate:
-        paths_to_process = set()
+        paths_to_process = {}
         for definition in definitions:
             tenant = definition["tenant"]
             app_name = definition["application"]
@@ -1350,7 +1403,7 @@ def render_krd_templates(
             )
 
             if os.path.exists(base_path):
-                paths_to_process.add(base_path)
+                paths_to_process[base_path] = tenant
 
         # Process each path with selective deletion
         if paths_to_process:
@@ -1360,6 +1413,14 @@ def render_krd_templates(
 
             for base_path in sorted(paths_to_process):
                 print(f"  {base_path}")
+
+                tenant = paths_to_process[base_path]
+                previous_names = replaced_components.setdefault(tenant, set())
+                previous_names.update(
+                    path.stem
+                    for path in (Path(base_path) / "components").glob("*.yaml")
+                    if path.name != "kustomization.yaml"
+                )
 
                 # Delete managed subdirectories entirely
                 subdirs_to_delete = [
@@ -1413,6 +1474,7 @@ def render_krd_templates(
         if tenant not in tenant_app_names:
             tenant_app_names[tenant] = set()
         tenant_app_names[tenant].add(app_name)
+        targets_by_source = tenant_nudge_targets.setdefault(tenant, {})
 
         base_path = os.path.join(
             krd_path,
@@ -1466,10 +1528,9 @@ def render_krd_templates(
             # Extract optional component-level configuration
             component_config = component.get("component", {})
             build_nudge_enabled = component_config.get("build_nudge_enabled", False)
-            build_nudges_ref = component_config.get("build_nudges_ref", [])
             mintmaker_enabled = component_config.get("mintmaker_enabled", False)
-            # Apply branch-aware naming to build nudge references
-            build_nudges_ref = [get_component_name(ref, branch) for ref in build_nudges_ref]
+            targets = component_config.get("build_nudges_ref", []) if build_nudge_enabled else []
+            targets_by_source[component_name] = {get_component_name(ref, branch) for ref in targets}
 
             component_url = component["url"]
             host = (urlparse(component_url).hostname or "").lower()
@@ -1491,7 +1552,6 @@ def render_krd_templates(
                 git_provider_url=platform["url"],
                 git_provider_secret=platform["secret"],
                 build_nudge_enabled=build_nudge_enabled,
-                build_nudges_ref=build_nudges_ref,
                 mintmaker_enabled=mintmaker_enabled,
             )
             comp_filename = f"{component_name}.yaml"
@@ -1900,6 +1960,10 @@ def render_krd_templates(
         tenant_path = os.path.join(
             krd_path, "tenants-config", "cluster", cluster, "tenants", tenant
         )
+
+        targets_by_source = tenant_nudge_targets[tenant]
+        removed_components = replaced_components.get(tenant, set()) - targets_by_source.keys()
+        write_nudge_config(tenant_path, env, targets_by_source, removed_components)
 
         tenant_resources = get_directory_resources(tenant_path)
         if tenant_resources:
