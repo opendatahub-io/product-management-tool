@@ -298,7 +298,7 @@ definitions:
 ```
 
 **Available templates:**
-- `its-ecp` - Enterprise Contract Policy tests (uses konflux-ci/build-definitions)
+- `its-ecp` - Enterprise Contract Policy tests (uses conforma/tekton-catalog)
 - `its-konflux-data` - Custom konflux-data tests (uses red-hat-data-services/aipcc-konflux-data on GitHub)
 
 **When configured:** Creates `integrationtests/` directory with IntegrationTestScenario resources
