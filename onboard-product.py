@@ -20,7 +20,7 @@ Usage:
     python3 onboard-product.py --config /path/to/config.yaml --mode both         # Generate both types
 
 Configuration:
-    Product configurations are maintained in: https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-onboarding-configs
+    Product configurations are maintained in: https://github.com/red-hat-data-services/aipcc-product-management-configs
     Templates are loaded from templates/ directory (configurable via env vars)
     Output paths are configurable via environment variables
 """

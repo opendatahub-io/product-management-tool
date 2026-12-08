@@ -38,11 +38,11 @@ uv sync
 
 ### Basic Usage
 
-Product configurations are maintained in a separate repository: [aipcc-product-management-configs](https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs)
+Product configurations are maintained in a separate repository: [aipcc-product-management-configs](https://github.com/red-hat-data-services/aipcc-product-management-configs)
 
 ```bash
 # Clone the configs repository
-git clone https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs.git
+git clone https://github.com/red-hat-data-services/aipcc-product-management-configs.git
 
 # Generate both KRD and pipelinerun resources
 uv run python onboard-product.py --config /path/to/aipcc-product-management-configs/llama-stack/llama-stack-rhoai-2-23.yaml
@@ -71,7 +71,7 @@ A pre-built container image is published automatically from the main branch:
 
 ```bash
 # Clone the configs repository (if not already cloned)
-git clone https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs.git
+git clone https://github.com/red-hat-data-services/aipcc-product-management-configs.git
 
 # Pull the pre-built image
 podman pull quay.io/aipcc-cicd/aipcc-product-management:latest
@@ -109,7 +109,7 @@ podman build -t onboard-product:latest .
 
 ### Product Configuration Files
 
-Product configurations are maintained in a separate repository: [aipcc-product-management-configs](https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs)
+Product configurations are maintained in a separate repository: [aipcc-product-management-configs](https://github.com/red-hat-data-services/aipcc-product-management-configs)
 
 This repository contains configurations organized by product family:
 - `examples/` - Template configs for creating new products (basic and advanced examples)
@@ -120,7 +120,7 @@ This repository contains configurations organized by product family:
 - `docling/` - Docling document processing containers
 - `test/` - Test repository configurations
 
-See the [configs repository README](https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs) for details on configuration structure and naming conventions.
+See the [configs repository README](https://github.com/red-hat-data-services/aipcc-product-management-configs) for details on configuration structure and naming conventions.
 
 ### Tool Configuration (Output Paths, Cluster Settings)
 
