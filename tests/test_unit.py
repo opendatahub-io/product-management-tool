@@ -849,3 +849,35 @@ def test_collect_config_files_no_parent_by_default(tmp_path):
     names = [f.name for f in result]
     assert "config.yaml" in names
     assert "developer-portal.yaml" not in names
+
+
+# ---------------------------------------------------------------------------
+# its-ecp template resolver
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path_in_repo, expected_path",
+    [
+        ("", "pipelines/enterprise-contract/0.1/enterprise-contract.yaml"),
+        ("pipelines/custom-contract.yaml", "pipelines/custom-contract.yaml"),
+    ],
+)
+def test_its_ecp_resolver(path_in_repo, expected_path):
+    template_dir = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "KRD"
+    )
+    env = onboard_product.create_jinja_env(template_dir)
+    content = env.get_template("its-ecp.yaml.j2").render(
+        its_name="test-product-check-ecp",
+        application_name="test-product",
+        components=[{"name": "test-component"}],
+        params=[],
+        optional=False,
+        path_in_repo=path_in_repo,
+    )
+    doc = YAML().load(content)
+    resolver = {p["name"]: p["value"] for p in doc["spec"]["resolverRef"]["params"]}
+    assert resolver["url"] == "https://github.com/conforma/tekton-catalog"
+    assert resolver["revision"] == "main"
+    assert resolver["pathInRepo"] == expected_path
