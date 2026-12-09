@@ -25,7 +25,7 @@ uv run ruff check .
 uv run ruff format .
 ```
 
-Product configs live in a separate repo: `https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-onboarding-configs`
+Product configs live in a separate repo: `https://github.com/red-hat-data-services/aipcc-product-management-configs`
 
 ## Regenerating Expected Test Outputs
 
