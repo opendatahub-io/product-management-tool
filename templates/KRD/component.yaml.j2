@@ -15,12 +15,6 @@ metadata:
   name: [[ component_name ]]
 spec:
   application: [[ application_name ]]
-{%- if build_nudge_enabled and build_nudges_ref %}
-  build-nudges-ref:
-{%- for ref in build_nudges_ref %}
-    - [[ ref ]]
-{%- endfor %}
-{%- endif %}
   componentName: [[ component_name ]]
 {%- if git_provider_secret %}
   secret: [[ git_provider_secret ]]

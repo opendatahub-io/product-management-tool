@@ -221,6 +221,72 @@ class TestGeneration:
         kustomization = yaml.load((version_dir / "kustomization.yaml").read_text())
         assert "releaseplans" not in kustomization.get("resources", [])
 
+    def test_nudges_are_merged_per_tenant_across_full_and_partial_runs(self):
+        config = Config()
+        repo = "https://github.com/test-org/test-repo"
+        source = {
+            "name": "source",
+            "url": repo,
+            "component": {"build_nudge_enabled": True, "build_nudges_ref": ["target", "target"]},
+        }
+        upstream = {
+            "application": "upstream",
+            "tenant": "test-tenant",
+            "branch": "release-1.0",
+            "components": {"items": [source]},
+        }
+        downstream = {
+            "application": "downstream",
+            "tenant": "test-tenant",
+            "branch": "release-1.0",
+            "components": {"items": [{"name": "target", "url": repo}]},
+        }
+        main = {
+            **upstream,
+            "branch": "main",
+            "components": {"items": [source, {"name": "target", "url": repo}]},
+        }
+
+        def render(definitions, recreate=False):
+            render_krd_templates(
+                {"definitions": definitions},
+                str(config["krd_template_dir"]),
+                str(self.temp_krd),
+                config["cluster"],
+                recreate=recreate,
+            )
+
+        tenant_dir = (
+            self.temp_krd / "tenants-config/cluster" / config["cluster"] / "tenants/test-tenant"
+        )
+        nudge_path = tenant_dir / "nudge-config.yaml"
+
+        def pairs():
+            manifest = yaml.load(nudge_path.read_text())
+            assert manifest["apiVersion"] == "konflux-ci.dev/v1beta2"
+            return [
+                (edge["from"]["component"], edge["to"]["component"])
+                for edge in manifest["spec"]["nudges"]
+            ]
+
+        render([upstream, downstream, main])
+        assert pairs() == [("source", "target"), ("source-release-1-0", "target-release-1-0")]
+        kustomization = yaml.load((tenant_dir / "kustomization.yaml").read_text())
+        assert "nudge-config.yaml" in kustomization["resources"]
+        component = yaml.load((tenant_dir / "upstream/main/components/source.yaml").read_text())
+        assert "build-nudges-ref" not in component["spec"]
+        annotations = component["metadata"]["annotations"]
+        assert annotations["build.appstudio.openshift.io/build-nudge-simple-branch"] == "true"
+
+        original = nudge_path.read_text()
+        render([upstream])
+        assert nudge_path.read_text() == original
+
+        render(
+            [{**main, "components": {"items": [{"name": "source", "url": repo}]}}], recreate=True
+        )
+        assert pairs() == [("source-release-1-0", "target-release-1-0")]
+
     @pytest.mark.parametrize(
         ("common_value", "component_value", "expected"),
         [

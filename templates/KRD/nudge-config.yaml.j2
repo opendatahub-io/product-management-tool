@@ -1,0 +1,14 @@
+---
+apiVersion: konflux-ci.dev/v1beta2
+kind: NudgeConfig
+metadata:
+  name: nudge-config
+  namespace: [[ tenant ]]
+spec:
+  nudges:
+{%- for source, target in nudges %}
+    - from:
+        component: [[ source | tojson ]]
+      to:
+        component: [[ target | tojson ]]
+{%- endfor %}
