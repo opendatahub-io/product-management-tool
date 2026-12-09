@@ -546,6 +546,25 @@ components:
   (`taskRunSpecs` and `timeouts`), not as pipeline params. Entries are copied as written, so any
   valid Tekton `TaskRunSpec` field or `timeouts` key works; when omitted, the generated ReleasePlan
   is unchanged.
+- `tech_preview_baseline` - Opt-in on a stage release plan (requires `final_pipeline`) to route
+  tech-preview components to the product's tech-preview production plan. The target is derived from
+  the stage plan name (`<name>-stage` → `<name>-tech-preview-prod`) and must be configured as both a
+  release plan and a matching RPA. Component membership reuses that RPA's rules: `tech_preview`
+  flags, the per-RPA component filter, and a `prod_repository` for container releases. When at least
+  one component routes there, two params are generated: `tech-preview-prod-release-plan` and
+  `tech-preview-components` (one name per line in a `|-` block). Generation fails if the target is
+  not configured or if manual `params` already use either generated name or `prod-release-plan`.
+  ```yaml
+  release_plan:
+    - name: my-product-stage
+      grace_period: 30
+      final_pipeline:
+        url: https://github.com/red-hat-data-services/aipcc-konflux-data
+        revision: main
+        path_in_repo: pipelines/acs-scan-diff.yaml
+        service_account_name: finalpipeline-sa
+        tech_preview_baseline: true
+  ```
 
 **ReleasePlanAdmission-level:**
 - `single_component_mode` - Individual vs bundled releases (default: false)

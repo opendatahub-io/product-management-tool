@@ -35,7 +35,12 @@ spec:
     params:
 {%- for param in final_pipeline.params %}
       - name: [[ param.name ]]
+{%- if param.block %}
+        value: |-
+[[ param.value | indent(10, first=true) ]]
+{%- else %}
         value: "[[ param.value ]]"
+{%- endif %}
 {%- endfor %}
 {%- endif %}
 {%- if final_pipeline.task_run_specs %}

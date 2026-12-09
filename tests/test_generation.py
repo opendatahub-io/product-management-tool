@@ -997,7 +997,15 @@ class TestRPAValidation:
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
 
-    def _make_data(self, components, rpas, branch="main", common=None, release_plan_extra=None):
+    def _make_data(
+        self,
+        components,
+        rpas,
+        branch="main",
+        common=None,
+        release_plan_extra=None,
+        release_plans=None,
+    ):
         comp_items = []
         for c in components:
             item = {
@@ -1013,9 +1021,11 @@ class TestRPAValidation:
         if common:
             rpa_config["common"] = common
 
-        release_plan_entry = {"name": rpas[0]["name"], "grace_period": 7, "autorelease": False}
-        if release_plan_extra:
-            release_plan_entry.update(release_plan_extra)
+        if release_plans is None:
+            release_plan_entry = {"name": rpas[0]["name"], "grace_period": 7, "autorelease": False}
+            if release_plan_extra:
+                release_plan_entry.update(release_plan_extra)
+            release_plans = [release_plan_entry]
 
         return {
             "definitions": [
@@ -1024,7 +1034,7 @@ class TestRPAValidation:
                     "tenant": "test-tenant",
                     "branch": branch,
                     "components": {"items": comp_items},
-                    "release_plan": [release_plan_entry],
+                    "release_plan": release_plans,
                     "release_plan_admission": rpa_config,
                 }
             ]
@@ -1069,6 +1079,108 @@ class TestRPAValidation:
         assert rp_file.exists(), f"ReleasePlan file not found: {rp_file}"
         with open(rp_file) as f:
             return yaml.load(f)
+
+    def _read_release_plan_text(self, name, branch="main"):
+        rp_file = (
+            self.temp_krd
+            / "tenants-config"
+            / "cluster"
+            / self.config["cluster"]
+            / "tenants"
+            / "test-tenant"
+            / "test-app"
+            / branch
+            / "releaseplans"
+            / f"{name}.yaml"
+        )
+        assert rp_file.exists(), f"ReleasePlan file not found: {rp_file}"
+        return rp_file.read_text()
+
+    def _make_tech_preview_baseline_data(
+        self,
+        components=None,
+        branch="main",
+        include_tp_release_plan=True,
+        include_tp_rpa=True,
+        final_pipeline_extra=None,
+    ):
+        """Stage release plan opting into a tech-preview baseline with a configured TP target."""
+        if components is None:
+            components = [
+                {
+                    "name": "ga-comp",
+                    "prod_repository": "registry.redhat.io/org/ga-comp",
+                    "pipelinerun": [{"pipeline": "full-container"}],
+                },
+                {
+                    "name": "preview-comp",
+                    "tech_preview": True,
+                    "prod_repository": "registry.redhat.io/org/preview-comp",
+                    "pipelinerun": [{"pipeline": "full-container"}],
+                },
+                {
+                    "name": "preview-comp-2",
+                    "tech_preview": True,
+                    "prod_repository": "registry.redhat.io/org/preview-comp-2",
+                    "pipelinerun": [{"pipeline": "full-container"}],
+                },
+                {
+                    "name": "preview-no-prod",
+                    "tech_preview": True,
+                    "pipelinerun": [{"pipeline": "full-container"}],
+                },
+                {
+                    "name": "preview-filtered",
+                    "tech_preview": True,
+                    "prod_repository": "registry.redhat.io/org/preview-filtered",
+                    "pipelinerun": [{"pipeline": "full-container"}],
+                },
+            ]
+
+        rpa_common = {
+            "policy": "policy",
+            "service_account": "sa",
+            "pipeline_path": "p.yaml",
+            "product_name": "P",
+            "product_version": "1.0",
+        }
+        rpas = [
+            {**rpa_common, "name": "test-app-stage", "intention": "staging"},
+        ]
+        if include_tp_rpa:
+            rpas.append(
+                {
+                    **rpa_common,
+                    "name": "test-app-tech-preview-prod",
+                    "intention": "production",
+                    "components": ["ga-comp", "preview-comp", "preview-comp-2", "preview-no-prod"],
+                }
+            )
+
+        final_pipeline = {
+            "url": "https://github.com/red-hat-data-services/aipcc-konflux-data",
+            "revision": "main",
+            "path_in_repo": "pipelines/acs-scan-diff.yaml",
+            "service_account_name": "finalpipeline-sa",
+            "tech_preview_baseline": True,
+            **(final_pipeline_extra or {}),
+        }
+        release_plans = [
+            {
+                "name": "test-app-stage",
+                "grace_period": 30,
+                "autorelease": True,
+                "final_pipeline": final_pipeline,
+            }
+        ]
+        if include_tp_release_plan:
+            release_plans.append(
+                {"name": "test-app-tech-preview-prod", "grace_period": 30, "autorelease": False}
+            )
+
+        return self._make_data(
+            components=components, rpas=rpas, branch=branch, release_plans=release_plans
+        )
 
     # --- release_type auto-detection ---
 
@@ -1936,6 +2048,120 @@ class TestRPAValidation:
         with pytest.raises(
             ValueError, match=r"missing required field\(s\).*path_in_repo.*service_account_name"
         ):
+            self._render(data)
+
+    # --- finalPipeline tech-preview baseline ---
+
+    def test_tech_preview_baseline_generates_routing_params(self):
+        """Opt-in derives the TP prod plan name and routes exactly the TP RPA members,
+        keeping non-reserved manual params."""
+        data = self._make_tech_preview_baseline_data(
+            final_pipeline_extra={"params": [{"name": "allow-no-prod-baseline", "value": "true"}]}
+        )
+        self._render(data)
+        rp = self._read_release_plan("test-app-stage")
+        params = {p["name"]: p["value"] for p in rp["spec"]["finalPipeline"]["params"]}
+        assert params == {
+            "allow-no-prod-baseline": "true",
+            "tech-preview-prod-release-plan": "test-app-tech-preview-prod",
+            "tech-preview-components": "preview-comp\npreview-comp-2",
+        }
+
+    def test_tech_preview_baseline_renders_components_as_literal_block(self):
+        """The generated component list is a readable literal block, one name per line."""
+        data = self._make_tech_preview_baseline_data()
+        self._render(data)
+        text = self._read_release_plan_text("test-app-stage")
+        assert ("        value: |-\n          preview-comp\n          preview-comp-2\n") in text
+
+    def test_tech_preview_baseline_branch_versions_plan_and_components(self):
+        """Branch configs suffix the derived plan name and the routed component names."""
+        data = self._make_tech_preview_baseline_data(branch="release-trailing")
+        self._render(data)
+        rp = self._read_release_plan("test-app-stage-release-trailing", branch="release-trailing")
+        params = {p["name"]: p["value"] for p in rp["spec"]["finalPipeline"]["params"]}
+        assert params["tech-preview-prod-release-plan"] == (
+            "test-app-tech-preview-prod-release-trailing"
+        )
+        assert params["tech-preview-components"] == (
+            "preview-comp-release-trailing\npreview-comp-2-release-trailing"
+        )
+
+    def test_tech_preview_baseline_omitted_when_not_opted_in(self):
+        data = self._make_tech_preview_baseline_data(
+            final_pipeline_extra={"tech_preview_baseline": False}
+        )
+        self._render(data)
+        rp = self._read_release_plan("test-app-stage")
+        assert "params" not in rp["spec"]["finalPipeline"]
+
+    def test_tech_preview_baseline_omitted_when_no_components_routed(self):
+        data = self._make_tech_preview_baseline_data(
+            components=[
+                {
+                    "name": "ga-comp",
+                    "prod_repository": "registry.redhat.io/org/ga-comp",
+                    "pipelinerun": [{"pipeline": "full-container"}],
+                }
+            ],
+            include_tp_release_plan=False,
+            include_tp_rpa=False,
+        )
+        self._render(data)
+        rp = self._read_release_plan("test-app-stage")
+        assert "params" not in rp["spec"]["finalPipeline"]
+
+    @pytest.mark.parametrize(
+        "param_name",
+        ["tech-preview-prod-release-plan", "tech-preview-components", "prod-release-plan"],
+    )
+    def test_tech_preview_baseline_rejects_manual_reserved_param(self, param_name):
+        data = self._make_tech_preview_baseline_data(
+            final_pipeline_extra={"params": [{"name": param_name, "value": "manual"}]}
+        )
+        with pytest.raises(ValueError, match="conflicts with manually supplied"):
+            self._render(data)
+
+    def test_tech_preview_baseline_requires_configured_release_plan_and_rpa(self):
+        data = self._make_tech_preview_baseline_data(include_tp_release_plan=False)
+        with pytest.raises(ValueError, match="must be configured as both"):
+            self._render(data)
+
+        data = self._make_tech_preview_baseline_data(include_tp_rpa=False)
+        with pytest.raises(ValueError, match="must be configured as both"):
+            self._render(data)
+
+    def test_tech_preview_baseline_requires_stage_plan_name(self):
+        data = self._make_data(
+            components=[
+                {
+                    "name": "ga-comp",
+                    "prod_repository": "registry.redhat.io/org/ga-comp",
+                    "pipelinerun": [{"pipeline": "full-container"}],
+                }
+            ],
+            rpas=[
+                {
+                    "name": "test-app-prod",
+                    "policy": "policy",
+                    "service_account": "sa",
+                    "pipeline_path": "p.yaml",
+                    "intention": "production",
+                    "product_name": "P",
+                    "product_version": "1.0",
+                }
+            ],
+            release_plan_extra={
+                "final_pipeline": {
+                    "url": "https://github.com/red-hat-data-services/aipcc-konflux-data",
+                    "revision": "main",
+                    "path_in_repo": "pipelines/acs-scan-diff.yaml",
+                    "service_account_name": "finalpipeline-sa",
+                    "tech_preview_baseline": True,
+                }
+            },
+        )
+        with pytest.raises(ValueError, match="name ends in '-stage'"):
             self._render(data)
 
     def test_release_plan_default_author(self):

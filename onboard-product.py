@@ -438,6 +438,156 @@ def normalize_component_config(components_config):
     return merged_components
 
 
+def rpa_component_selection(rpa):
+    """
+    Parse an RPA 'components' list into a base-name filter and rpa_values overrides.
+
+    Entries may be plain component names or objects with a name and optional
+    rpa_values block.
+
+    Returns:
+        tuple: (filter set of base component names or None for all, overrides by base name)
+    """
+    component_filter = None
+    overrides = {}
+    for entry in rpa.get("components") or []:
+        if isinstance(entry, str):
+            component_filter = component_filter or set()
+            component_filter.add(entry)
+        elif isinstance(entry, dict):
+            component_filter = component_filter or set()
+            component_filter.add(entry["name"])
+            if "rpa_values" in entry:
+                overrides[entry["name"]] = entry["rpa_values"]
+    return component_filter, overrides
+
+
+def get_rpa_release_type(rpa, rpa_name, components, application_name):
+    """
+    Resolve an RPA release type from explicit config, else from the build pipeline.
+    """
+    if "release_type" in rpa:
+        release_type = rpa["release_type"]
+    elif "pipeline_type" in rpa:
+        release_type = rpa["pipeline_type"]
+    else:
+        pipeline_types = {
+            pipelinerun_config["pipeline"]
+            for component in components
+            for pipelinerun_config in component.get("pipelinerun", [])
+        }
+
+        if len(pipeline_types) > 1:
+            raise ValueError(
+                f"Mixed pipeline types found in application '{application_name}': {pipeline_types}. All components must use the same pipeline type for RPA generation."
+            )
+
+        build_pipeline = pipeline_types.pop() if pipeline_types else "full-container"
+        release_type = "cdn" if build_pipeline == "disk-image" else "container"
+
+    valid_release_types = {"cdn", "marketplace", "container"}
+    if release_type not in valid_release_types:
+        raise ValueError(
+            f"Invalid release_type '{release_type}' for RPA '{rpa_name}'. "
+            f"Valid values: {sorted(valid_release_types)}"
+        )
+    return release_type
+
+
+def rpa_member_components(components, rpa_name, release_type, component_filter, branch):
+    """
+    Versioned component names an RPA includes under the standard membership rules.
+
+    A per-RPA component filter narrows the list. Stage RPAs include every component;
+    other RPAs include only matching tech-preview status, and container prod RPAs
+    additionally require a prod_repository.
+    """
+    is_stage_rpa = "stage" in rpa_name
+    is_tech_preview_rpa = "tech-preview" in rpa_name or "tech_preview" in rpa_name
+
+    member_names = []
+    for component in components:
+        if component_filter and component["name"] not in component_filter:
+            continue
+        if not is_stage_rpa:
+            if is_tech_preview_rpa != bool(component.get("tech_preview", False)):
+                continue
+            if release_type == "container" and "prod_repository" not in component:
+                continue
+        member_names.append(get_component_name(component["name"], branch))
+    return member_names
+
+
+TECH_PREVIEW_BASELINE_PARAM_NAMES = (
+    "tech-preview-prod-release-plan",
+    "tech-preview-components",
+)
+
+
+def tech_preview_baseline_params(
+    final_pipeline,
+    base_rp_name,
+    branch,
+    normalized_branch,
+    components,
+    rpas,
+    rp_name_set,
+    rpa_name_set,
+    application_name,
+):
+    """
+    Build the generated finalPipeline params for a tech-preview baseline.
+
+    Opt-in via final_pipeline.tech_preview_baseline on a stage release plan. The
+    tech-preview prod plan name is derived from the stage plan name and must be
+    configured as both a release plan and a matching RPA; its component membership
+    reuses the RPA filtering rules. Returns no params when no component routes to it.
+    """
+    if not final_pipeline.get("tech_preview_baseline"):
+        return []
+
+    if not base_rp_name.endswith("-stage"):
+        raise ValueError(
+            f"Release plan '{base_rp_name}': 'tech_preview_baseline' requires a stage release "
+            f"plan whose name ends in '-stage'"
+        )
+
+    reserved_param_names = {*TECH_PREVIEW_BASELINE_PARAM_NAMES, "prod-release-plan"}
+    supplied_param_names = {param["name"] for param in final_pipeline.get("params") or []}
+    conflicting_param_names = sorted(reserved_param_names & supplied_param_names)
+    if conflicting_param_names:
+        raise ValueError(
+            f"Release plan '{base_rp_name}': 'tech_preview_baseline' generates "
+            f"{list(TECH_PREVIEW_BASELINE_PARAM_NAMES)} and conflicts with manually supplied "
+            f"param(s): {conflicting_param_names}"
+        )
+
+    if not any(component.get("tech_preview", False) for component in components):
+        return []
+
+    tp_base_name = f"{base_rp_name.removesuffix('-stage')}-tech-preview-prod"
+    if tp_base_name not in rp_name_set or tp_base_name not in rpa_name_set:
+        raise ValueError(
+            f"Release plan '{base_rp_name}': 'tech_preview_baseline' target '{tp_base_name}' must "
+            f"be configured as both a release plan and a matching RPA"
+        )
+
+    tp_rpa = next(rpa for rpa in rpas if rpa["name"] == tp_base_name)
+    tp_release_type = get_rpa_release_type(tp_rpa, tp_base_name, components, application_name)
+    tp_component_filter, _ = rpa_component_selection(tp_rpa)
+    tp_components = rpa_member_components(
+        components, tp_base_name, tp_release_type, tp_component_filter, branch
+    )
+    if not tp_components:
+        return []
+
+    tp_plan_name = tp_base_name if branch == "main" else f"{tp_base_name}-{normalized_branch}"
+    return [
+        {"name": "tech-preview-prod-release-plan", "value": tp_plan_name},
+        {"name": "tech-preview-components", "value": "\n".join(tp_components), "block": True},
+    ]
+
+
 def get_branch_info(definition):
     """
     Extract branch information and calculate versioned names from a product definition.
@@ -1628,6 +1778,26 @@ def render_krd_templates(
                         f"field(s): {sorted(missing_final_pipeline_fields)}"
                     )
 
+                generated_final_pipeline_params = tech_preview_baseline_params(
+                    final_pipeline,
+                    base_rp_name,
+                    branch,
+                    normalized_branch,
+                    components,
+                    rpas_for_rp,
+                    rp_name_set,
+                    rpa_name_set,
+                    versioned_app_name,
+                )
+                if generated_final_pipeline_params:
+                    final_pipeline = {
+                        **final_pipeline,
+                        "params": [
+                            *(final_pipeline.get("params") or []),
+                            *generated_final_pipeline_params,
+                        ],
+                    }
+
             rp_content = rp_template.render(
                 application_name=versioned_app_name,
                 release_plan_name=rp_name,
@@ -1669,81 +1839,26 @@ def render_krd_templates(
             else:
                 rpa_name = f"{base_rpa_name}-{normalized_branch}"
 
-            # Detect if this is a tech preview RPA or stage RPA
+            # Detect if this is a tech preview RPA (selects the signing configuration)
             is_tech_preview_rpa = "tech-preview" in rpa_name or "tech_preview" in rpa_name
-            is_stage_rpa = "stage" in rpa_name
 
-            # Determine release type: explicit override or auto-detect from build pipeline
-            if "release_type" in rpa:
-                release_type = rpa["release_type"]
-            elif "pipeline_type" in rpa:
-                release_type = rpa["pipeline_type"]
-            else:
-                pipeline_types = set()
-                for component in components:
-                    for pipelinerun_config in component.get("pipelinerun", []):
-                        pipeline_types.add(pipelinerun_config["pipeline"])
-
-                if len(pipeline_types) > 1:
-                    raise ValueError(
-                        f"Mixed pipeline types found in application '{versioned_app_name}': {pipeline_types}. All components must use the same pipeline type for RPA generation."
-                    )
-
-                build_pipeline = pipeline_types.pop() if pipeline_types else "full-container"
-                release_type = "cdn" if build_pipeline == "disk-image" else "container"
-
-            valid_release_types = {"cdn", "marketplace", "container"}
-            if release_type not in valid_release_types:
-                raise ValueError(
-                    f"Invalid release_type '{release_type}' for RPA '{rpa_name}'. "
-                    f"Valid values: {sorted(valid_release_types)}"
-                )
+            release_type = get_rpa_release_type(rpa, rpa_name, components, versioned_app_name)
 
             # Parse per-RPA component entries (list of strings or objects with overrides)
-            rpa_components_raw = rpa.get("components", None)
-            rpa_component_filter = None
-            rpa_component_overrides = {}
-            if rpa_components_raw:
-                rpa_component_filter = set()
-                for entry in rpa_components_raw:
-                    if isinstance(entry, str):
-                        rpa_component_filter.add(entry)
-                    elif isinstance(entry, dict):
-                        name = entry["name"]
-                        rpa_component_filter.add(name)
-                        if "rpa_values" in entry:
-                            rpa_component_overrides[name] = entry["rpa_values"]
+            rpa_component_filter, rpa_component_overrides = rpa_component_selection(rpa)
 
             # Prepare components for RPA template
             updated_components = []
+            member_names = set(
+                rpa_member_components(
+                    components, rpa_name, release_type, rpa_component_filter, branch
+                )
+            )
             for component in components:
                 base_component_name = component["name"]
                 component_name = get_component_name(base_component_name, branch)
 
-                # Apply per-RPA component filter
-                if rpa_component_filter and base_component_name not in rpa_component_filter:
-                    continue
-
-                # Check if component is marked for tech preview
-                is_tech_preview_component = component.get("tech_preview", False)
-
-                # Filter components based on RPA type:
-                # - Stage RPA: include ALL components (tech preview status doesn't matter)
-                # - Tech preview prod RPA: only include tech_preview=true components
-                # - Regular prod RPA: only include tech_preview=false (or omitted) components
-                if is_stage_rpa:
-                    pass
-                elif is_tech_preview_rpa and not is_tech_preview_component:
-                    continue
-                elif not is_tech_preview_rpa and is_tech_preview_component:
-                    continue
-
-                # For container RPAs (non-stage), skip components without prod_repository
-                if (
-                    not is_stage_rpa
-                    and release_type == "container"
-                    and "prod_repository" not in component
-                ):
+                if component_name not in member_names:
                     continue
 
                 updated_component = component.copy()
