@@ -2087,6 +2087,11 @@ class TestRPAValidation:
             "preview-comp-release-trailing\npreview-comp-2-release-trailing"
         )
 
+    def test_tech_preview_baseline_rejects_target_classified_as_stage(self):
+        data = self._make_tech_preview_baseline_data(branch="release/stage")
+        with pytest.raises(ValueError, match="would be treated as a stage RPA"):
+            self._render(data)
+
     def test_tech_preview_baseline_omitted_when_not_opted_in(self):
         data = self._make_tech_preview_baseline_data(
             final_pipeline_extra={"tech_preview_baseline": False}

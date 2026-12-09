@@ -572,16 +572,22 @@ def tech_preview_baseline_params(
             f"be configured as both a release plan and a matching RPA"
         )
 
+    tp_plan_name = tp_base_name if branch == "main" else f"{tp_base_name}-{normalized_branch}"
+    if "stage" in tp_plan_name:
+        raise ValueError(
+            f"Release plan '{base_rp_name}': 'tech_preview_baseline' target '{tp_plan_name}' "
+            "would be treated as a stage RPA"
+        )
+
     tp_rpa = next(rpa for rpa in rpas if rpa["name"] == tp_base_name)
-    tp_release_type = get_rpa_release_type(tp_rpa, tp_base_name, components, application_name)
+    tp_release_type = get_rpa_release_type(tp_rpa, tp_plan_name, components, application_name)
     tp_component_filter, _ = rpa_component_selection(tp_rpa)
     tp_components = rpa_member_components(
-        components, tp_base_name, tp_release_type, tp_component_filter, branch
+        components, tp_plan_name, tp_release_type, tp_component_filter, branch
     )
     if not tp_components:
         return []
 
-    tp_plan_name = tp_base_name if branch == "main" else f"{tp_base_name}-{normalized_branch}"
     return [
         {"name": "tech-preview-prod-release-plan", "value": tp_plan_name},
         {"name": "tech-preview-components", "value": "\n".join(tp_components), "block": True},
