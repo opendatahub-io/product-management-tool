@@ -603,6 +603,76 @@ class TestGeneration:
         else:
             assert "image-expires-after" not in params("push")
 
+    @pytest.mark.parametrize("resource_kind", [None, "pipeline", "pipelinerun"])
+    def test_its_konflux_data_resource_kind(self, resource_kind):
+        """konflux-data ITS resolves a PipelineRun wrapper only when resource_kind opts in."""
+        data = yaml.load(self.test_dir / "configs/test-full-container.yaml")
+        definition = data["definitions"][0]
+        definition["branch"] = "main"
+        component = definition["components"]["items"][1]
+        definition["components"]["items"] = [component]
+        wrapper_path = "pipelineruns/check-roxctl-cves-its-base-image-cpu-torch2-15.yaml"
+        its_config = {
+            "template": "its-konflux-data",
+            "name": "check-roxctl-cves",
+            "optional": True,
+            "components": [component["name"]],
+            "path_in_repo": wrapper_path,
+            "params": [{"name": "enforce", "value": "true"}],
+        }
+        if resource_kind:
+            its_config["resource_kind"] = resource_kind
+        definition["integration_test_scenarios"] = [its_config]
+
+        render_krd_templates(data, str(self.test_dir.parent / "templates/KRD"), str(self.temp_krd))
+
+        its = yaml.load(
+            self.temp_krd
+            / "tenants-config/cluster/stone-prod-p02/tenants/test-tenant"
+            / "test-full-container/main/integrationtests"
+            / "test-full-container-check-roxctl-cves.yaml"
+        )
+        assert its["metadata"]["labels"]["test.appstudio.openshift.io/optional"] == "true"
+        assert [c["name"] for c in its["spec"]["contexts"]] == [f"component_{component['name']}"]
+        assert its["spec"]["params"] == [{"name": "enforce", "value": "true"}]
+        resolver = {p["name"]: p["value"] for p in its["spec"]["resolverRef"]["params"]}
+        assert resolver["url"] == "https://github.com/red-hat-data-services/aipcc-konflux-data.git"
+        assert resolver["pathInRepo"] == wrapper_path
+        assert its["spec"]["resolverRef"]["resourceKind"] == (resource_kind or "pipeline")
+
+    def test_its_konflux_data_rejects_invalid_resource_kind(self):
+        """A misspelled resource_kind fails instead of silently rendering a Pipeline."""
+        data = yaml.load(self.test_dir / "configs/test-full-container.yaml")
+        data["definitions"][0]["integration_test_scenarios"] = [
+            {
+                "template": "its-konflux-data",
+                "name": "check-roxctl-cves",
+                "path_in_repo": "pipelineruns/wrapper.yaml",
+                "resource_kind": "PipelineRun",
+            }
+        ]
+        with pytest.raises(ValueError, match="resource_kind 'PipelineRun'"):
+            render_krd_templates(
+                data, str(self.test_dir.parent / "templates/KRD"), str(self.temp_krd)
+            )
+
+    @pytest.mark.parametrize("template", ["its-ecp", "./its-ecp"])
+    def test_its_ecp_rejects_resource_kind_override(self, template):
+        """its-ecp only resolves a Pipeline, so a PipelineRun override is rejected."""
+        data = yaml.load(self.test_dir / "configs/test-full-container.yaml")
+        data["definitions"][0]["integration_test_scenarios"] = [
+            {
+                "template": template,
+                "name": "check-stage-ecp",
+                "path_in_repo": "pipelines/enterprise-contract/0.1/enterprise-contract.yaml",
+                "resource_kind": "pipelinerun",
+            }
+        ]
+        with pytest.raises(ValueError, match="its-ecp.*resource_kind 'pipelinerun'"):
+            render_krd_templates(
+                data, str(self.test_dir.parent / "templates/KRD"), str(self.temp_krd)
+            )
+
     @pytest.mark.parametrize("pipeline_type", ["full-container", "disk-image", "marketplace"])
     def test_end_to_end_generation(self, pipeline_type):
         """Test complete end-to-end generation (both KRD and pipelinerun)."""

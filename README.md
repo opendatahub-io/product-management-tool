@@ -298,8 +298,9 @@ definitions:
 ```
 
 **Available templates:**
-- `its-ecp` - Enterprise Contract Policy tests (uses conforma/tekton-catalog)
+- `its-ecp` - Enterprise Contract Policy tests (uses conforma/tekton-catalog); Pipeline resolver only, so `resource_kind` overrides are rejected
 - `its-konflux-data` - Custom konflux-data tests (uses red-hat-data-services/aipcc-konflux-data on GitHub)
+  - `resource_kind: pipelinerun` points `path_in_repo` at a PipelineRun wrapper (e.g. `pipelineruns/check-roxctl-cves-its-base-image-cpu-torch2-15.yaml`) instead of a Pipeline. Default: `pipeline`.
 
 **When configured:** Creates `integrationtests/` directory with IntegrationTestScenario resources
 **When omitted:** No directory created, kustomization.yaml excludes it automatically

@@ -39,4 +39,4 @@ spec:
       - name: pathInRepo
         value: [[ path_in_repo ]]
     resolver: git
-    resourceKind: pipeline
+    resourceKind: [[ resource_kind if resource_kind else "pipeline" ]]
