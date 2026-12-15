@@ -39,6 +39,7 @@ from jinja2 import Environment, FileSystemLoader
 from jinja2.loaders import split_template_path
 from jinja2.utils import htmlsafe_json_dumps
 from ruamel.yaml import YAML
+from ruamel.yaml.scalarbool import ScalarBoolean
 from ruamel.yaml.scalarstring import SingleQuotedScalarString
 
 from config import Config
@@ -82,13 +83,6 @@ To make changes, update the PMC configs and re-run PMT:
 - **Configs:** https://github.com/red-hat-data-services/aipcc-product-management-configs
 - **PMT:** https://github.com/opendatahub-io/product-management-tool
 """
-
-# ITS templates that render resourceKind, with the values each supports. Templates
-# not listed here keep the historical pass-through behavior for every config key.
-ITS_RESOURCE_KINDS = {
-    "its-ecp": ("pipeline",),
-    "its-konflux-data": ("pipeline", "pipelinerun"),
-}
 
 
 def canonicalize(value):
@@ -1988,16 +1982,20 @@ def render_krd_templates(
                 print("Warning: IntegrationTestScenario config missing 'name' field, skipping")
                 continue
 
-            # Normalize like the Jinja loader does, so aliases such as './its-ecp'
-            # identify the builtin template instead of dodging its allowlist.
+            # Normalize like the Jinja loader does, so aliases such as
+            # './its-konflux-data' identify the builtin template.
             builtin_template = "/".join(split_template_path(template_name))
-            allowed_kinds = ITS_RESOURCE_KINDS.get(builtin_template)
-            resource_kind = its_config.get("resource_kind", "pipeline")
-            if allowed_kinds and resource_kind not in allowed_kinds:
+            component_service_account = its_config.get("component_service_account")
+            if (
+                builtin_template == "its-konflux-data"
+                and component_service_account is not None
+                and not isinstance(component_service_account, bool | ScalarBoolean)
+            ):
+                # A non-empty string would render the opt-in annotation by truthiness.
                 raise ValueError(
                     f"IntegrationTestScenario '{base_its_name}' (template '{template_name}') "
-                    f"has invalid resource_kind '{resource_kind}'. "
-                    f"Valid values: {', '.join(allowed_kinds)}"
+                    f"has invalid component_service_account {component_service_account!r}. "
+                    "Use the YAML boolean true or false."
                 )
 
             # Pattern: {app_name}-{branch}-{its_name}

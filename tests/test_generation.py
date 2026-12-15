@@ -603,26 +603,43 @@ class TestGeneration:
         else:
             assert "image-expires-after" not in params("push")
 
-    @pytest.mark.parametrize("resource_kind", [None, "pipeline", "pipelinerun"])
-    def test_its_konflux_data_resource_kind(self, resource_kind):
-        """konflux-data ITS resolves a PipelineRun wrapper only when resource_kind opts in."""
+    @pytest.mark.parametrize(
+        ("account_flag_yaml", "uses_component_account", "optional"),
+        [
+            ("[true]", True, True),
+            ("[false]", False, True),
+            ("[true]", True, False),
+            ("[&sa true]", True, True),
+            ("[&sa false, *sa]", False, True),
+        ],
+    )
+    def test_its_konflux_data_component_service_account(
+        self, account_flag_yaml, uses_component_account, optional
+    ):
+        """The opt-in renders independently of the optional flag."""
         data = yaml.load(self.test_dir / "configs/test-full-container.yaml")
         definition = data["definitions"][0]
         definition["branch"] = "main"
-        component = definition["components"]["items"][1]
-        definition["components"]["items"] = [component]
-        wrapper_path = "pipelineruns/check-roxctl-cves-its-base-image-cpu-torch2-15.yaml"
-        its_config = {
-            "template": "its-konflux-data",
-            "name": "check-roxctl-cves",
-            "optional": True,
-            "components": [component["name"]],
-            "path_in_repo": wrapper_path,
-            "params": [{"name": "enforce", "value": "true"}],
-        }
-        if resource_kind:
-            its_config["resource_kind"] = resource_kind
-        definition["integration_test_scenarios"] = [its_config]
+        base_component = definition["components"]["items"][1]
+        component_names = [
+            "base-image-cpu-torch2-15",
+            "base-image-cuda-13-0",
+            "base-image-rocm-7-14",
+        ]
+        definition["components"]["items"] = [
+            {**base_component, "name": name} for name in component_names
+        ]
+        definition["integration_test_scenarios"] = [
+            {
+                "template": "its-konflux-data",
+                "name": "check-roxctl-cves",
+                "optional": optional,
+                "components": component_names,
+                "path_in_repo": "pipelines/check-roxctl-cves-advisory-its.yaml",
+                "component_service_account": yaml.load(account_flag_yaml)[-1],
+                "params": [{"name": "enforce", "value": "true"}],
+            }
+        ]
 
         render_krd_templates(data, str(self.test_dir.parent / "templates/KRD"), str(self.temp_krd))
 
@@ -632,46 +649,70 @@ class TestGeneration:
             / "test-full-container/main/integrationtests"
             / "test-full-container-check-roxctl-cves.yaml"
         )
-        assert its["metadata"]["labels"]["test.appstudio.openshift.io/optional"] == "true"
-        assert [c["name"] for c in its["spec"]["contexts"]] == [f"component_{component['name']}"]
-        assert its["spec"]["params"] == [{"name": "enforce", "value": "true"}]
-        resolver = {p["name"]: p["value"] for p in its["spec"]["resolverRef"]["params"]}
-        assert resolver["url"] == "https://github.com/red-hat-data-services/aipcc-konflux-data.git"
-        assert resolver["pathInRepo"] == wrapper_path
-        assert its["spec"]["resolverRef"]["resourceKind"] == (resource_kind or "pipeline")
-
-    def test_its_konflux_data_rejects_invalid_resource_kind(self):
-        """A misspelled resource_kind fails instead of silently rendering a Pipeline."""
-        data = yaml.load(self.test_dir / "configs/test-full-container.yaml")
-        data["definitions"][0]["integration_test_scenarios"] = [
-            {
-                "template": "its-konflux-data",
-                "name": "check-roxctl-cves",
-                "path_in_repo": "pipelineruns/wrapper.yaml",
-                "resource_kind": "PipelineRun",
+        metadata = its["metadata"]
+        assert metadata.get("labels", {}).get("test.appstudio.openshift.io/optional") == (
+            "true" if optional else None
+        )
+        if uses_component_account:
+            assert metadata["annotations"] == {
+                "test.appstudio.openshift.io/component-service-account": "true"
             }
+        else:
+            assert "annotations" not in metadata
+        assert [context["name"] for context in its["spec"]["contexts"]] == [
+            f"component_{name}" for name in component_names
         ]
-        with pytest.raises(ValueError, match="resource_kind 'PipelineRun'"):
-            render_krd_templates(
-                data, str(self.test_dir.parent / "templates/KRD"), str(self.temp_krd)
-            )
+        assert its["spec"]["params"] == [{"name": "enforce", "value": "true"}]
+        resolver_ref = its["spec"]["resolverRef"]
+        assert resolver_ref["resolver"] == "git"
+        assert resolver_ref["resourceKind"] == "pipeline"
+        assert {param["name"]: param["value"] for param in resolver_ref["params"]} == {
+            "url": "https://github.com/red-hat-data-services/aipcc-konflux-data.git",
+            "revision": "main",
+            "pathInRepo": "pipelines/check-roxctl-cves-advisory-its.yaml",
+        }
 
-    @pytest.mark.parametrize("template", ["its-ecp", "./its-ecp"])
-    def test_its_ecp_rejects_resource_kind_override(self, template):
-        """its-ecp only resolves a Pipeline, so a PipelineRun override is rejected."""
+    @pytest.mark.parametrize("template", ["its-konflux-data", "./its-konflux-data"])
+    @pytest.mark.parametrize("invalid_value", ["true", 1])
+    def test_its_konflux_data_rejects_non_boolean_component_service_account(
+        self, template, invalid_value
+    ):
+        """Reject strings and integers instead of opting in by truthiness."""
         data = yaml.load(self.test_dir / "configs/test-full-container.yaml")
         data["definitions"][0]["integration_test_scenarios"] = [
             {
                 "template": template,
-                "name": "check-stage-ecp",
-                "path_in_repo": "pipelines/enterprise-contract/0.1/enterprise-contract.yaml",
-                "resource_kind": "pipelinerun",
+                "name": "check-roxctl-cves",
+                "path_in_repo": "pipelines/check-roxctl-cves-advisory-its.yaml",
+                "component_service_account": invalid_value,
             }
         ]
-        with pytest.raises(ValueError, match="its-ecp.*resource_kind 'pipelinerun'"):
+        with pytest.raises(ValueError, match=f"component_service_account {invalid_value!r}"):
             render_krd_templates(
                 data, str(self.test_dir.parent / "templates/KRD"), str(self.temp_krd)
             )
+
+    def test_other_its_templates_pass_component_service_account_through(self):
+        """Only the builtin konflux-data template constrains component_service_account."""
+        data = yaml.load(self.test_dir / "configs/test-full-container.yaml")
+        data["definitions"][0]["integration_test_scenarios"] = [
+            {
+                "template": "its-ecp",
+                "name": "check-stage-ecp",
+                "path_in_repo": "pipelines/enterprise-contract/0.1/enterprise-contract.yaml",
+                "component_service_account": "true",
+            }
+        ]
+
+        render_krd_templates(data, str(self.test_dir.parent / "templates/KRD"), str(self.temp_krd))
+
+        its = yaml.load(
+            self.temp_krd
+            / "tenants-config/cluster/stone-prod-p02/tenants/test-tenant"
+            / "test-full-container/test-branch-1-0/integrationtests"
+            / "test-full-container-test-branch-1-0-check-stage-ecp.yaml"
+        )
+        assert "annotations" not in its["metadata"]
 
     @pytest.mark.parametrize("pipeline_type", ["full-container", "disk-image", "marketplace"])
     def test_end_to_end_generation(self, pipeline_type):
