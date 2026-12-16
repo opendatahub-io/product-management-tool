@@ -36,8 +36,10 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from jinja2 import Environment, FileSystemLoader
+from jinja2.loaders import split_template_path
 from jinja2.utils import htmlsafe_json_dumps
 from ruamel.yaml import YAML
+from ruamel.yaml.scalarbool import ScalarBoolean
 from ruamel.yaml.scalarstring import SingleQuotedScalarString
 
 from config import Config
@@ -1979,6 +1981,22 @@ def render_krd_templates(
             if not base_its_name:
                 print("Warning: IntegrationTestScenario config missing 'name' field, skipping")
                 continue
+
+            # Normalize like the Jinja loader does, so aliases such as
+            # './its-konflux-data' identify the builtin template.
+            builtin_template = "/".join(split_template_path(template_name))
+            component_service_account = its_config.get("component_service_account")
+            if (
+                builtin_template == "its-konflux-data"
+                and component_service_account is not None
+                and not isinstance(component_service_account, bool | ScalarBoolean)
+            ):
+                # A non-empty string would render the opt-in annotation by truthiness.
+                raise ValueError(
+                    f"IntegrationTestScenario '{base_its_name}' (template '{template_name}') "
+                    f"has invalid component_service_account {component_service_account!r}. "
+                    "Use the YAML boolean true or false."
+                )
 
             # Pattern: {app_name}-{branch}-{its_name}
             # For main: {app_name}-{its_name}

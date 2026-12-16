@@ -300,6 +300,7 @@ definitions:
 **Available templates:**
 - `its-ecp` - Enterprise Contract Policy tests (uses conforma/tekton-catalog)
 - `its-konflux-data` - Custom konflux-data tests (uses red-hat-data-services/aipcc-konflux-data on GitHub)
+  - `component_service_account: true` (YAML boolean) adds the `test.appstudio.openshift.io/component-service-account: "true"` annotation, so the Konflux controller runs this scenario on component Snapshots with that component's own `its-pipeline-<component>` service account. Omitted or `false`: no annotation, default behavior. PMT only renders the annotation - it creates no service account, role binding or ACS grant, so the opt-in has no effect until those permissions and that controller behavior exist in the cluster.
 
 **When configured:** Creates `integrationtests/` directory with IntegrationTestScenario resources
 **When omitted:** No directory created, kustomization.yaml excludes it automatically
